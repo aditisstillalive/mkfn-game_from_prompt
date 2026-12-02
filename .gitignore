@@ -1,0 +1,7 @@
+.claude/
+skills-lock.json
+out/
+video/frames/
+video/cache/
+shots/
+node_modules/

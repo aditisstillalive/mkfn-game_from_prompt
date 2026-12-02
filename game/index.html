@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Ojol Nyelip</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%231fa64a'/%3E%3C/svg%3E">
+<style>
+  html, body { margin: 0; height: 100%; background: #1b1420; overflow: hidden; touch-action: none; }
+  body { display: flex; align-items: center; justify-content: center; }
+  canvas { display: block; height: 100vh; max-width: 100vw; aspect-ratio: 9 / 16; image-rendering: auto; }
+</style>
+</head>
+<body>
+<canvas id="game" width="540" height="960"></canvas>
+<script>
+// Ojol Nyelip: an online-motorbike-taxi rider weaves through Jakarta traffic, picks up passengers and dodges
+// potholes, angkot minibuses and cars, faster and faster. One file, no library.
+//
+// The simulation is a fixed 60 Hz step driven by a seeded random generator, so a run replays exactly:
+//   ?seed=N     the run's seed
+//   ?auto=1     the autopilot rides
+//   ?manual=1   no animation loop: the page is stepped from outside with GAME.advance(seconds)
+'use strict';
+
+// ---- setup -------------------------------------------------------------------------------------------------------
+const W = 540, H = 960;
+const ROAD_L = 90, ROAD_R = 450, LANES = 4, LANE_W = (ROAD_R - ROAD_L) / LANES;
+const PLAYER_Y = 770, STEP = 1 / 60;
+const params = new URLSearchParams(location.search);
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const laneX = (i) => ROAD_L + LANE_W * (i + 0.5);
+const rupiah = (n) => 'Rp' + Math.round(n).toLocaleString('id-ID');
+
+// mulberry32: a small seeded generator, so the same seed gives the same traffic
+function rng(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// ---- traffic catalogue -------------------------------------------------------------------------------------------
+// own: the vehicle's own forward speed (px/s), so it drifts down the screen at worldSpeed - own
+const KINDS = {
+  angkot:  { w: 66, h: 140, own: 120, hit: 'crash', colors: ['#2f9e5b', '#e0a21b', '#d2433b', '#2a7fd4'] },
+  mobil:   { w: 62, h: 112, own: 170, hit: 'crash', colors: ['#f4f1ea', '#20232b', '#9aa3ad', '#b8322f'] },
+  bajaj:   { w: 50, h: 78,  own: 70,  hit: 'crash', colors: ['#2d6ee6', '#e2492f'] },
+  lubang:  { w: 56, h: 40,  own: 0,   hit: 'bump',  colors: ['#2b2630'] },
+  penumpang: { w: 44, h: 54, own: 0,  hit: 'fare',  colors: ['#ff4fa3', '#ffb020', '#4fc3ff', '#9b6bff'] },
+};
+const SHOUTS = ['TIN TIN!', 'MINGGIR!', 'WOY!', 'SABAR BANG', 'KIRI BANG!'];
+
+// ---- state -------------------------------------------------------------------------------------------------------
+let S;
+function newRun(seed) {
+  const rand = rng(seed);
+  S = {
+    seed, rand, mode: 'title', t: 0, runT: 0,
+    speed: 260, dist: 0, nextSpawn: 300, scenery: 0,
+    lane: 1, x: laneX(1), tilt: 0,
+    lives: 3, invuln: 0, shake: 0, slow: 0,
+    money: 0, combo: 1, rides: 0, best: S ? S.best : 0,
+    things: [], floats: [], dust: [],
+    props: [], nextProp: 0,
+    autoCooldown: 0,
+  };
+  for (let y = -40; y < H + 200; y += 0) y = addProp(y);
+}
+
+function addProp(y) {
+  const r = S.rand;
+  const side = r() < 0.5 ? 0 : 1;
+  const kinds = ['ruko', 'pohon', 'gerobak', 'tiang', 'ruko', 'pohon'];
+  const kind = kinds[Math.floor(r() * kinds.length)];
+  const hue = ['#e8c07a', '#d9826b', '#8fc2b8', '#c9a8e0', '#f2d06b', '#9fb6e8'][Math.floor(r() * 6)];
+  S.props.push({ side, kind, hue, y, h: kind === 'ruko' ? 120 + r() * 60 : 60 });
+  return y + 50 + r() * 70;
+}
+
+// ---- input -------------------------------------------------------------------------------------------------------
+function steer(d) {
+  if (S.mode === 'title' || S.mode === 'over') { if (S.mode === 'over') newRun(S.seed + 1); S.mode = 'play'; return; }
+  S.lane = Math.max(0, Math.min(LANES - 1, S.lane + d));
+}
+addEventListener('keydown', (e) => {
+  if (['ArrowLeft', 'KeyA'].includes(e.code)) steer(-1);
+  else if (['ArrowRight', 'KeyD'].includes(e.code)) steer(1);
+  else if (['Space', 'Enter'].includes(e.code)) steer(0);
+});
+canvas.addEventListener('pointerdown', (e) => {
+  const r = canvas.getBoundingClientRect();
+  steer(e.clientX - r.left < r.width / 2 ? -1 : 1);
+});
+
+// ---- spawning ----------------------------------------------------------------------------------------------------
+function spawnRow() {
+  const r = S.rand;
+  const level = Math.min(1, S.runT / 60);
+  const lanes = [0, 1, 2, 3].sort(() => r() - 0.5);
+  const blocked = 1 + Math.floor(r() * (1.4 + level * 1.6)); // 1..3 lanes, always one free
+  for (let i = 0; i < Math.min(blocked, 3); i++) {
+    const roll = r();
+    const kind = roll < 0.34 ? 'angkot' : roll < 0.6 ? 'mobil' : roll < 0.78 ? 'bajaj' : 'lubang';
+    addThing(kind, lanes[i], -160 - r() * 60);
+  }
+  if (r() < 0.55) addThing('penumpang', lanes[3], -120 - r() * 40);
+  S.nextSpawn = 330 + r() * 160 - level * 90;
+}
+function addThing(kind, lane, y) {
+  const k = KINDS[kind];
+  S.things.push({
+    kind, lane, x: laneX(lane), y, w: k.w, h: k.h, own: k.own,
+    color: k.colors[Math.floor(S.rand() * k.colors.length)],
+    shout: kind === 'angkot' && S.rand() < 0.35 ? SHOUTS[Math.floor(S.rand() * SHOUTS.length)] : null,
+    done: false, wave: S.rand() * 6,
+  });
+}
+
+// ---- autopilot ---------------------------------------------------------------------------------------------------
+// Scores each lane on what is coming down it in the next stretch of road, and steps one lane at a time towards the
+// best, never into a vehicle that is beside the rider.
+function autopilot() {
+  if (S.mode !== 'play') { if (S.mode === 'title' || S.runT === 0) steer(0); return; }
+  if ((S.autoCooldown -= STEP) > 0) return;
+  const cost = [0, 0, 0, 0];
+  const reach = 260 + S.speed * 0.75;
+  for (const o of S.things) {
+    if (o.done) continue;
+    const gap = PLAYER_Y - (o.y + o.h / 2);
+    if (gap < -70 || gap > reach) continue;
+    const near = 1 - gap / reach;
+    if (o.kind === 'penumpang') cost[o.lane] -= 40 * near;
+    else if (o.kind === 'lubang') cost[o.lane] += 60 + 60 * near;
+    else cost[o.lane] += 140 + 220 * near;
+  }
+  let best = S.lane, bestCost = Infinity;
+  for (let l = 0; l < LANES; l++) {
+    const c = cost[l] + Math.abs(l - S.lane) * 14 + (l === 0 || l === 3 ? 4 : 0);
+    if (c < bestCost) { bestCost = c; best = l; }
+  }
+  if (best === S.lane) return;
+  const next = S.lane + Math.sign(best - S.lane);
+  const beside = S.things.some((o) => o.lane === next && o.kind !== 'penumpang' && !o.done &&
+    Math.abs(o.y - PLAYER_Y) < o.h / 2 + 44);
+  if (!beside) { steer(next - S.lane); S.autoCooldown = 0.16; }
+}
+
+// ---- simulation --------------------------------------------------------------------------------------------------
+function update(dt) {
+  S.t += dt;
+  if (params.get('auto') === '1') autopilot();
+  S.shake = Math.max(0, S.shake - dt * 30);
+  for (const f of S.floats) { f.y -= 70 * dt; f.life -= dt; }
+  S.floats = S.floats.filter((f) => f.life > 0);
+  for (const d of S.dust) { d.x += d.vx * dt; d.y += d.vy * dt; d.life -= dt; }
+  S.dust = S.dust.filter((d) => d.life > 0);
+  const playing = S.mode === 'play';
+  const cruise = playing ? S.speed * (S.slow > 0 ? 0.55 : 1) : 120;
+  if (playing) {
+    S.runT += dt;
+    S.speed = Math.min(780, 260 + S.runT * 9);
+    S.slow = Math.max(0, S.slow - dt);
+    S.invuln = Math.max(0, S.invuln - dt);
+    S.dist += cruise * dt;
+    S.money += cruise * dt * 0.5; // the meter runs while you ride
+    S.nextSpawn -= cruise * dt;
+    if (S.nextSpawn <= 0) spawnRow();
+  }
+  // the rider eases into its lane and leans into the turn
+  const tx = laneX(S.lane);
+  const dx = tx - S.x;
+  S.x += dx * Math.min(1, dt * 14);
+  S.tilt = Math.max(-0.35, Math.min(0.35, dx / 120));
+  // scenery and traffic
+  for (const p of S.props) p.y += cruise * dt;
+  S.props = S.props.filter((p) => p.y < H + 220);
+  let top = Math.min(...S.props.map((p) => p.y));
+  while (top > -260) { top -= 50 + S.rand() * 70; addProp(top); }
+  for (const o of S.things) { o.y += (cruise - o.own) * dt; o.wave += dt * 8; }
+  queueTraffic();
+  for (const o of S.things) {
+    if (!playing || o.done) continue;
+    const hitW = (o.w + 30) / 2 - 6, hitH = (o.h + 64) / 2 - 8;
+    if (Math.abs(o.x - S.x) < hitW && Math.abs(o.y - PLAYER_Y) < hitH) hit(o);
+  }
+  S.things = S.things.filter((o) => o.y < H + 200 && !(o.done && o.kind === 'penumpang'));
+}
+
+// Vehicles in one lane queue like real traffic: one that runs into the vehicle ahead of it (lower on the screen)
+// stays behind it, a car length's gap between them, and takes on its speed.
+function queueTraffic() {
+  for (let l = 0; l < LANES; l++) {
+    const lane = S.things.filter((o) => o.lane === l && o.own > 0).sort((a, b) => b.y - a.y);
+    for (let i = 1; i < lane.length; i++) {
+      const ahead = lane[i - 1], me = lane[i];
+      const limit = ahead.y - ahead.h / 2 - 18 - me.h / 2;
+      if (me.y > limit) { me.y = limit; me.own = ahead.own; }
+    }
+  }
+}
+
+function hit(o) {
+  const k = KINDS[o.kind];
+  if (k.hit === 'fare') {
+    o.done = true;
+    const fare = 5000 * S.combo;
+    S.money += fare; S.rides++;
+    float(`+${rupiah(fare)}`, '#ffe14d', S.combo > 1 ? `x${S.combo} COMBO` : null);
+    S.combo = Math.min(5, S.combo + 1);
+    burst(o.x, o.y, '#ffe14d', 14);
+    return;
+  }
+  if (S.invuln > 0) return;
+  if (k.hit === 'bump') {
+    o.done = true; S.slow = 0.7; S.combo = 1; S.shake = 8;
+    float('ADUH! LUBANG', '#ff9b5c');
+    burst(o.x, o.y, '#7a6a5c', 10);
+    return;
+  }
+  o.done = true;
+  S.lives--; S.combo = 1; S.invuln = 1.6; S.shake = 18;
+  float(S.lives > 0 ? 'NYENGGOL!' : 'BUBAR!', '#ff4d6d');
+  burst(S.x, PLAYER_Y - 20, '#ffd34d', 22);
+  if (S.lives <= 0) { S.mode = 'over'; S.best = Math.max(S.best, Math.round(S.money)); }
+}
+function float(text, color, sub) { S.floats.push({ text, sub, color, x: S.x, y: PLAYER_Y - 90, life: 1.1 }); }
+function burst(x, y, color, n) {
+  for (let i = 0; i < n; i++) {
+    const a = S.rand() * Math.PI * 2, v = 80 + S.rand() * 220;
+    S.dust.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0.4 + S.rand() * 0.4, color });
+  }
+}
+
+// ---- drawing -----------------------------------------------------------------------------------------------------
+function rr(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); }
+
+function drawRoad() {
+  ctx.fillStyle = '#3a3640'; ctx.fillRect(ROAD_L, 0, ROAD_R - ROAD_L, H);
+  // asphalt speckle that scrolls with the road
+  const off = S.dist % 64;
+  ctx.fillStyle = 'rgba(255,255,255,0.035)';
+  for (let y = -64; y < H; y += 32) for (let x = ROAD_L + 8; x < ROAD_R; x += 46) {
+    ctx.fillRect(x + ((y / 32) % 2) * 20, y + off, 3, 3);
+  }
+  // lane dashes
+  ctx.fillStyle = '#f2efe6';
+  const dash = S.dist % 80;
+  for (let l = 1; l < LANES; l++) {
+    const x = ROAD_L + LANE_W * l - 3;
+    for (let y = -80 + dash; y < H; y += 80) ctx.fillRect(x, y, 6, 40);
+  }
+  // kerbs
+  for (const side of [ROAD_L - 12, ROAD_R]) {
+    for (let y = -40 + (S.dist % 40); y < H; y += 40) {
+      ctx.fillStyle = '#d23c3c'; ctx.fillRect(side, y, 12, 20);
+      ctx.fillStyle = '#f2efe6'; ctx.fillRect(side, y + 20, 12, 20);
+    }
+  }
+  // pavements
+  ctx.fillStyle = '#b9aea0'; ctx.fillRect(0, 0, ROAD_L - 12, H); ctx.fillRect(ROAD_R + 12, 0, W - ROAD_R - 12, H);
+  ctx.fillStyle = 'rgba(0,0,0,0.08)';
+  for (let y = -30 + (S.dist % 30); y < H; y += 30) { ctx.fillRect(0, y, ROAD_L - 12, 2); ctx.fillRect(ROAD_R + 12, y, W, 2); }
+}
+
+function drawProp(p) {
+  const x0 = p.side === 0 ? 0 : ROAD_R + 12, w = ROAD_L - 12;
+  if (p.kind === 'ruko') {
+    const x = p.side === 0 ? x0 : x0 + 30;
+    ctx.fillStyle = p.hue; ctx.fillRect(x, p.y - p.h, 48, p.h);
+    ctx.fillStyle = 'rgba(0,0,0,0.18)'; ctx.fillRect(x + (p.side === 0 ? 40 : 0), p.y - p.h, 8, p.h);
+    ctx.fillStyle = '#3d5a73';
+    for (let wy = p.y - p.h + 14; wy < p.y - 20; wy += 28) ctx.fillRect(x + 10, wy, 14, 14);
+    ctx.fillStyle = '#e94f37'; ctx.fillRect(x, p.y - 20, 48, 6);
+  } else if (p.kind === 'pohon') {
+    const cx = x0 + w / 2;
+    ctx.fillStyle = 'rgba(0,0,0,0.2)'; ctx.beginPath(); ctx.ellipse(cx + 8, p.y + 6, 30, 14, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = '#2f7d4a'; ctx.beginPath(); ctx.arc(cx, p.y - 10, 30, 0, 7); ctx.fill();
+    ctx.fillStyle = '#46a464'; ctx.beginPath(); ctx.arc(cx - 8, p.y - 18, 16, 0, 7); ctx.fill();
+  } else if (p.kind === 'gerobak') {
+    const cx = x0 + w / 2 - 20;
+    ctx.fillStyle = '#c0392b'; ctx.fillRect(cx, p.y - 34, 40, 30);
+    ctx.fillStyle = '#ffe9a8'; ctx.fillRect(cx + 4, p.y - 30, 32, 10);
+    ctx.fillStyle = '#2b2630'; ctx.beginPath(); ctx.arc(cx + 8, p.y - 2, 5, 0, 7); ctx.arc(cx + 32, p.y - 2, 5, 0, 7); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 9px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('BAKSO', cx + 20, p.y - 22);
+  } else {
+    const cx = p.side === 0 ? ROAD_L - 22 : ROAD_R + 22;
+    ctx.fillStyle = '#56505c'; ctx.fillRect(cx - 3, p.y - 50, 6, 50);
+    ctx.fillStyle = '#fff3b0'; ctx.beginPath(); ctx.arc(cx, p.y - 52, 7, 0, 7); ctx.fill();
+  }
+}
+
+function drawVehicle(o) {
+  const { x, y, w, h, color } = o;
+  ctx.save(); ctx.translate(x, y);
+  ctx.fillStyle = 'rgba(0,0,0,0.25)'; rr(-w / 2 + 5, -h / 2 + 8, w, h, 12); ctx.fill();
+  if (o.kind === 'bajaj') {
+    ctx.fillStyle = color; rr(-w / 2, -h / 2, w, h, [24, 24, 10, 10]); ctx.fill();
+    ctx.fillStyle = '#1d2a3a'; rr(-w / 2 + 7, -h / 2 + 14, w - 14, 20, 6); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.25)'; rr(-w / 2 + 6, -h / 2 + 40, w - 12, 26, 6); ctx.fill();
+  } else {
+    ctx.fillStyle = color; rr(-w / 2, -h / 2, w, h, 12); ctx.fill();
+    ctx.fillStyle = '#1d2a3a';
+    rr(-w / 2 + 7, h / 2 - 30, w - 14, 20, 5); ctx.fill();   // rear window (we see them from behind)
+    rr(-w / 2 + 7, -h / 2 + 14, w - 14, 22, 5); ctx.fill();  // windscreen
+    ctx.fillStyle = 'rgba(255,255,255,0.18)'; rr(-w / 2 + 6, -h / 2 + 42, w - 12, h - 80, 6); ctx.fill();
+    if (o.kind === 'angkot') {
+      ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(-w / 2 + 4, -10, w - 8, 10);
+      ctx.fillStyle = '#fff'; ctx.font = 'bold 13px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText('M-07', 0, -1);
+    }
+    ctx.fillStyle = '#ff3b3b'; ctx.fillRect(-w / 2 + 3, h / 2 - 6, 12, 5); ctx.fillRect(w / 2 - 15, h / 2 - 6, 12, 5);
+  }
+  ctx.restore();
+  if (o.shout && o.y > 60 && o.y < PLAYER_Y) {
+    ctx.font = '900 18px sans-serif'; ctx.textAlign = 'center';
+    const tw = ctx.measureText(o.shout).width + 16;
+    ctx.fillStyle = '#fff'; rr(o.x - tw / 2, o.y - h / 2 - 34, tw, 26, 8); ctx.fill();
+    ctx.fillStyle = '#20141f'; ctx.fillText(o.shout, o.x, o.y - h / 2 - 15);
+  }
+}
+
+function drawPothole(o) {
+  ctx.fillStyle = '#231f27'; ctx.beginPath(); ctx.ellipse(o.x, o.y, o.w / 2, o.h / 2, 0.2, 0, 7); ctx.fill();
+  ctx.fillStyle = 'rgba(120,170,220,0.35)'; ctx.beginPath(); ctx.ellipse(o.x - 4, o.y - 2, o.w / 3, o.h / 4, 0.2, 0, 7); ctx.fill();
+}
+
+function drawPassenger(o) {
+  const bob = Math.sin(o.wave) * 6;
+  ctx.fillStyle = 'rgba(255,225,77,0.22)'; ctx.beginPath(); ctx.arc(o.x, o.y, 34, 0, 7); ctx.fill();
+  ctx.fillStyle = o.color; rr(o.x - 12, o.y - 8, 24, 30, 8); ctx.fill();
+  ctx.fillStyle = '#f1c9a5'; ctx.beginPath(); ctx.arc(o.x, o.y - 16, 10, 0, 7); ctx.fill();
+  ctx.strokeStyle = '#f1c9a5'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(o.x + 10, o.y - 2); ctx.lineTo(o.x + 22, o.y - 22 + bob); ctx.stroke();
+  ctx.fillStyle = '#ffe14d'; ctx.font = '900 15px sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText('ORDER!', o.x, o.y - 34);
+}
+
+function drawRider() {
+  if (S.invuln > 0 && Math.floor(S.t * 12) % 2) return;
+  ctx.save(); ctx.translate(S.x, PLAYER_Y); ctx.rotate(S.tilt);
+  ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(6, 10, 22, 40, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = '#16131a'; rr(-6, -46, 12, 20, 5); ctx.fill(); rr(-6, 26, 12, 20, 5); ctx.fill(); // tyres
+  ctx.fillStyle = '#d7dbe0'; rr(-12, -30, 24, 62, 10); ctx.fill();                                   // body
+  ctx.fillStyle = '#16131a'; ctx.fillRect(-24, -30, 48, 5);                                         // handlebar
+  ctx.fillStyle = '#1fa64a'; rr(-15, -14, 30, 34, 10); ctx.fill();                                  // green jacket
+  ctx.fillStyle = '#0f7a33'; ctx.beginPath(); ctx.arc(0, -16, 13, 0, 7); ctx.fill();                // helmet
+  ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.fillRect(-7, -24, 14, 4);
+  if (S.rides > 0) { ctx.fillStyle = '#ff4fa3'; rr(-13, 14, 26, 22, 8); ctx.fill();                 // passenger behind
+    ctx.fillStyle = '#ffb020'; ctx.beginPath(); ctx.arc(0, 18, 10, 0, 7); ctx.fill(); }
+  ctx.restore();
+  if (S.mode === 'play') { // exhaust puffs
+    ctx.fillStyle = 'rgba(255,255,255,0.18)';
+    for (let i = 0; i < 3; i++) { const k = (S.t * 3 + i / 3) % 1; ctx.beginPath(); ctx.arc(S.x + 10, PLAYER_Y + 50 + k * 50, 4 + k * 8, 0, 7); ctx.fill(); }
+  }
+}
+
+function drawHud() {
+  ctx.fillStyle = 'rgba(20,14,24,0.82)'; rr(12, 12, W - 24, 86, 18); ctx.fill();
+  ctx.textAlign = 'left'; ctx.fillStyle = '#9fe6b4'; ctx.font = '700 15px sans-serif'; ctx.fillText('ARGO', 30, 40);
+  ctx.fillStyle = '#ffe14d'; ctx.font = '900 34px sans-serif'; ctx.fillText(rupiah(S.money), 30, 78);
+  ctx.textAlign = 'right'; ctx.fillStyle = '#9fe6b4'; ctx.font = '700 15px sans-serif';
+  ctx.fillText(`${Math.round(S.speed / 9)} KM/J  ·  ${(S.dist / 4000).toFixed(1)} KM`, W - 30, 40);
+  ctx.font = '900 26px sans-serif'; ctx.fillStyle = '#ff6b8a';
+  ctx.fillText('♥'.repeat(Math.max(0, S.lives)) + '♡'.repeat(3 - Math.max(0, S.lives)), W - 30, 78);
+  if (S.combo > 1) {
+    ctx.textAlign = 'center'; ctx.fillStyle = '#ffe14d'; ctx.font = '900 20px sans-serif';
+    ctx.fillText(`COMBO x${S.combo}`, W / 2, 78);
+  }
+  for (const f of S.floats) {
+    ctx.globalAlpha = Math.min(1, f.life * 2); ctx.textAlign = 'center';
+    ctx.font = '900 30px sans-serif'; ctx.lineWidth = 6; ctx.strokeStyle = '#20141f';
+    ctx.strokeText(f.text, f.x, f.y); ctx.fillStyle = f.color; ctx.fillText(f.text, f.x, f.y);
+    if (f.sub) { ctx.font = '900 18px sans-serif'; ctx.strokeText(f.sub, f.x, f.y + 24); ctx.fillText(f.sub, f.x, f.y + 24); }
+    ctx.globalAlpha = 1;
+  }
+}
+
+function drawPanel(title, lines, cta) {
+  ctx.fillStyle = 'rgba(20,14,24,0.78)'; ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#1fa64a'; ctx.font = '900 74px sans-serif'; ctx.fillText(title[0], W / 2, 330);
+  ctx.fillStyle = '#ffe14d'; ctx.fillText(title[1], W / 2, 410);
+  ctx.fillStyle = '#f2efe6'; ctx.font = '700 22px sans-serif';
+  lines.forEach((l, i) => ctx.fillText(l, W / 2, 480 + i * 34));
+  if (Math.floor(S.t * 2) % 2 === 0) { ctx.fillStyle = '#ff6b8a'; ctx.font = '900 26px sans-serif'; ctx.fillText(cta, W / 2, 680); }
+}
+
+function draw() {
+  ctx.save();
+  if (S.shake > 0) ctx.translate((S.rand() - 0.5) * S.shake, (S.rand() - 0.5) * S.shake);
+  drawRoad();
+  for (const p of S.props) drawProp(p);
+  for (const o of S.things) if (o.kind === 'lubang') drawPothole(o);
+  for (const o of S.things) if (o.kind === 'penumpang') drawPassenger(o);
+  drawRider();
+  for (const o of S.things) if (o.kind !== 'lubang' && o.kind !== 'penumpang') drawVehicle(o);
+  for (const d of S.dust) { ctx.fillStyle = d.color; ctx.globalAlpha = Math.min(1, d.life * 2); ctx.fillRect(d.x - 3, d.y - 3, 6, 6); }
+  ctx.globalAlpha = 1;
+  ctx.restore();
+  drawHud();
+  if (S.mode === 'title') drawPanel(['OJOL', 'NYELIP'], ['Nyelip di macet Jakarta.', 'Ambil penumpang, hindari lubang & angkot.', '← → atau tap kiri/kanan'], 'TAP UNTUK MULAI');
+  if (S.mode === 'over') drawPanel(['BUBAR', 'JALAN'], [`Argo: ${rupiah(S.money)}`, `${S.rides} penumpang · ${(S.dist / 4000).toFixed(1)} km`, `Rekor: ${rupiah(S.best)}`], 'TAP UNTUK NARIK LAGI');
+}
+
+// ---- loop --------------------------------------------------------------------------------------------------------
+newRun(Number(params.get('seed') ?? 7));
+let acc = 0;
+function advance(seconds) {
+  acc += seconds;
+  while (acc >= STEP) { update(STEP); acc -= STEP; }
+  draw();
+}
+window.GAME = {
+  advance,
+  start() { if (S.mode !== 'play') steer(0); draw(); },
+  state: () => ({ mode: S.mode, money: Math.round(S.money), lives: S.lives, rides: S.rides, combo: S.combo,
+    speed: Math.round(S.speed / 9), km: +(S.dist / 4000).toFixed(2), things: S.things.length, runT: +S.runT.toFixed(2) }),
+};
+if (params.get('manual') === '1') draw();
+else {
+  let last = performance.now();
+  const frame = (now) => { advance(Math.min(0.1, (now - last) / 1000)); last = now; requestAnimationFrame(frame); };
+  requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
