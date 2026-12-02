@@ -31,7 +31,8 @@ rides), `?manual=1` (no animation loop; the page is stepped with `GAME.advance(s
 
 ## The video, in 32.5 seconds
 
-1. **0–3.2 s, the hook:** "Aku kasih AI 1 kalimat. Dia bikinin game." and the prompt typed into a box.
+1. **0–3.2 s, the hook:** "Aku kasih AI 1 kalimat. Dia bikinin game.", the prompt typed into a box, and under it
+   a live strip of the finished game ("spoiler"), so the payoff is on screen from the first frame.
 2. **3.2–12 s, the agent at work:** the game's real source scrolling in with its line count, and the real steps of
    the session, the two that failed included (a favicon 404 the browser check caught; cars piling up in one lane).
 3. **12–28.5 s, the game:** `game/index.html` itself, stepped frame by frame inside the scene with the autopilot

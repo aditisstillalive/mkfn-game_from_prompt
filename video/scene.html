@@ -16,6 +16,7 @@
 <canvas id="scene" width="1080" height="1920"></canvas>
 <canvas id="code" width="1080" height="1920"></canvas>
 <iframe id="game" width="540" height="960"></iframe>
+<iframe id="teaser" width="540" height="960"></iframe>
 <script>
 // The video, one deterministic frame at a time: render(t) draws the frame at t seconds on #scene, renderCode(t)
 // draws the typed referral code on the transparent #code layer that goes over make.fun's end card.
@@ -39,7 +40,7 @@ const PROMPT = 'Bikin game browser kecil, 1 file HTML tanpa library: kamu ojol n
 const STEPS = [
   ['ok', 'Baca brief bounty + cara skornya'],
   ['ok', 'Tulis prompt: 1 kalimat'],
-  ['ok', 'Write game/index.html  · {lines} baris'],
+  ['ok', 'Write game/index.html  · 1 file, 0 library'],
   ['bad', 'Cek browser: favicon 404, gagal'],
   ['ok', 'Fix: ikon inline  · 0 error'],
   ['ok', 'Uji 40 dtk: autopilot narik 9 penumpang'],
@@ -55,6 +56,8 @@ const C = {
 const sc = document.getElementById('scene').getContext('2d');
 const cc = document.getElementById('code').getContext('2d');
 const gameFrame = document.getElementById('game');
+const teaserFrame = document.getElementById('teaser');
+let teaserT = 0;
 
 let source = [];            // the game's source lines, as they are in the repository
 let gameT = 0;              // seconds of game time stepped so far
@@ -70,6 +73,10 @@ function rr(c, x, y, w, h, r) { c.beginPath(); c.roundRect(x, y, w, h, r); }
 const ready = (async () => {
   source = (await (await fetch('../game/index.html')).text()).replace(/\n$/, '').split('\n');
   await new Promise((res) => { gameFrame.onload = res; gameFrame.src = `../game/index.html?manual=1&auto=1&warm=${WARM}&seed=${SEED}`; });
+  // a second copy of the game, further into a run, for the spoiler strip under the hook
+  await new Promise((res) => { teaserFrame.onload = res; teaserFrame.src = '../game/index.html?manual=1&auto=1&warm=30&seed=22'; });
+  teaserFrame.contentWindow.GAME.start();
+  teaserFrame.contentWindow.GAME.advance(3);
   await document.fonts.load("900 40px 'Inter'");
   await document.fonts.load("700 40px 'JetBrains Mono'");
 })();
@@ -118,7 +125,7 @@ function hook(t) {
   sc.globalAlpha = 1;
 
   // the prompt box, typed
-  const y = 680, h = 640;
+  const y = 660, h = 560;
   sc.fillStyle = C.panel; rr(sc, 60, y, W - 120, h, 34); sc.fill();
   sc.strokeStyle = C.pink; sc.lineWidth = 4; rr(sc, 60, y, W - 120, h, 34); sc.stroke();
   sc.font = "800 26px 'Inter'"; sc.fillStyle = C.pink; sc.fillText('PROMPT', 110, y + 66);
@@ -129,7 +136,7 @@ function hook(t) {
   lines.forEach((l, i) => sc.fillText(l, 110, y + 150 + i * 62));
   const last = lines[lines.length - 1] ?? '';
   if (Math.floor(t * 3) % 2 === 0 || n < PROMPT.length) {
-    sc.fillStyle = C.pink; sc.fillRect(110 + sc.measureText(last).width + 6, y + 108 + (lines.length - 1) * 62, 22, 52);
+    sc.fillStyle = C.pink; sc.fillRect(110 + sc.measureText(last).width + 6, y + 108 + Math.max(0, lines.length - 1) * 62, 22, 52);
   }
   // send
   const s = prog(t, 2.75, 3.1);
@@ -138,8 +145,21 @@ function hook(t) {
     sc.font = "900 34px 'Inter'"; sc.fillStyle = '#fff'; sc.textAlign = 'center';
     sc.fillText(s < 1 ? 'KIRIM  ⏎' : 'TERKIRIM ✓', W - 240, y + h - 63); sc.textAlign = 'left';
   }
-  sc.font = "700 34px 'Inter'"; sc.fillStyle = C.dim;
-  sc.fillText('1 file · 0 library · 0 gambar', 70, y + h + 90);
+
+  // the spoiler: a live strip of the finished game, so the payoff is on screen from the first frame
+  const tg = teaserFrame.contentWindow.GAME;
+  if (t > teaserT) { tg.advance(t - teaserT); teaserT = t; }
+  const sy = y + h + 44, sh = 400, sw = W - 120;
+  sc.font = "900 30px 'Inter'"; sc.fillStyle = C.yellow; sc.fillText('SPOILER, HASILNYA ↓', 70, sy + 8);
+  sc.font = "700 28px 'Inter'"; sc.fillStyle = C.dim; sc.textAlign = 'right';
+  sc.fillText('1 file · 0 library · 0 gambar', W - 70, sy + 8); sc.textAlign = 'left';
+  sc.save(); rr(sc, 60, sy + 30, sw, sh, 28); sc.clip();
+  // a band of the game's screen around the rider, scaled to the strip's width
+  const src = teaserFrame.contentDocument.getElementById('game');
+  const cropH = sh * (540 / sw);
+  sc.drawImage(src, 0, 700 - cropH / 2, 540, cropH, 60, sy + 30, sw, sh);
+  sc.restore();
+  sc.strokeStyle = C.yellow; sc.lineWidth = 4; rr(sc, 60, sy + 30, sw, sh, 28); sc.stroke();
 }
 
 // ---- 2. the agent at work ----------------------------------------------------------------------------------------
