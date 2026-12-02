@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Ojol Nyelip: the video scene</title>
+<link rel="icon" href="data:,">
+<style>
+  @font-face { font-family: 'Inter'; src: url('cache/fonts/inter.woff2') format('woff2'); font-weight: 100 900; }
+  @font-face { font-family: 'JetBrains Mono'; src: url('cache/fonts/jetbrains-mono.woff2') format('woff2'); font-weight: 100 800; }
+  html, body { margin: 0; background: #000; }
+  canvas { position: absolute; left: 0; top: 0; }
+  iframe { position: absolute; left: -2000px; top: 0; border: 0; }
+</style>
+</head>
+<body>
+<canvas id="scene" width="1080" height="1920"></canvas>
+<canvas id="code" width="1080" height="1920"></canvas>
+<iframe id="game" width="540" height="960"></iframe>
+<script>
+// The video, one deterministic frame at a time: render(t) draws the frame at t seconds on #scene, renderCode(t)
+// draws the typed referral code on the transparent #code layer that goes over make.fun's end card.
+//
+//   0.0 - 3.2   the hook and the prompt, typed
+//   3.2 - 12.0  the agent at work: the game's real source scrolling in, and the real steps of the session
+//   12.0 - 28.5 the finished game, running in the page beside this one (game/index.html, stepped frame by frame)
+//   28.5 - end  make.fun's referral end card (laid over by ffmpeg) above the game, still running, and the code
+'use strict';
+const W = 1080, H = 1920, FPS = 30;
+const DUR = 32.5, CARD = 28.5, AGENT_AT = 3.2, GAME_AT = 12.0, GAME_GO = 12.8, ASK_AT = 23.6;
+const REFERRAL = 'hp5q8mh0';
+const QUERY = new URLSearchParams(location.search);
+const SEED = Number(QUERY.get('seed') ?? 15), WARM = Number(QUERY.get('warm') ?? 15);
+// make.fun's press manifest, referral_card.fields["9:16"].code: where the code goes in the card's field
+const FIELD = { x: 210, centreY: 1271, cover: { x: 208, y: 1230, w: 9, h: 82 }, size: 62, colour: '#191419' };
+
+const PROMPT = 'Bikin game browser kecil, 1 file HTML tanpa library: kamu ojol nyelip di macet Jakarta, ' +
+  'ambil penumpang, hindari lubang & angkot. Makin lama makin ngebut.';
+// What the agent did in this session, in order, as it happened.
+const STEPS = [
+  ['ok', 'Baca brief bounty + cara skornya'],
+  ['ok', 'Tulis prompt: 1 kalimat'],
+  ['ok', 'Write game/index.html  · {lines} baris'],
+  ['bad', 'Cek browser: favicon 404, gagal'],
+  ['ok', 'Fix: ikon inline  · 0 error'],
+  ['ok', 'Uji 40 dtk: autopilot narik 9 penumpang'],
+  ['bad', 'Mobil numpuk di satu lajur'],
+  ['ok', 'Fix: antrean lalu lintas'],
+  ['ok', 'Uji 3 seed × 30 dtk  · lolos'],
+];
+
+const C = {
+  bg: '#120d17', panel: '#1d1524', line: '#2c2236', ink: '#f6f1ea', dim: '#9d90a8',
+  pink: '#ff3fa4', yellow: '#ffe14d', green: '#35d07f', red: '#ff5a6e', cyan: '#5fd4ff',
+};
+const sc = document.getElementById('scene').getContext('2d');
+const cc = document.getElementById('code').getContext('2d');
+const gameFrame = document.getElementById('game');
+
+let source = [];            // the game's source lines, as they are in the repository
+let gameT = 0;              // seconds of game time stepped so far
+let gameStarted = false;
+const events = [];          // {t, type}: fares and crashes, for the soundtrack
+let lastState = null;
+
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const ease = (v) => { v = clamp(v); return 1 - Math.pow(1 - v, 3); };
+const prog = (t, a, b) => clamp((t - a) / (b - a));
+function rr(c, x, y, w, h, r) { c.beginPath(); c.roundRect(x, y, w, h, r); }
+
+const ready = (async () => {
+  source = (await (await fetch('../game/index.html')).text()).replace(/\n$/, '').split('\n');
+  await new Promise((res) => { gameFrame.onload = res; gameFrame.src = `../game/index.html?manual=1&auto=1&warm=${WARM}&seed=${SEED}`; });
+  await document.fonts.load("900 40px 'Inter'");
+  await document.fonts.load("700 40px 'JetBrains Mono'");
+})();
+
+// ---- shared pieces -----------------------------------------------------------------------------------------------
+function background(t) {
+  sc.fillStyle = C.bg; sc.fillRect(0, 0, W, H);
+  // a slow drifting grid of dots, so no part of the frame is flat
+  sc.fillStyle = 'rgba(255,255,255,0.05)';
+  const off = (t * 24) % 60;
+  for (let y = -60 + off; y < H; y += 60) for (let x = 30; x < W; x += 60) sc.fillRect(x, y, 3, 3);
+}
+
+function chapterBar(t) {
+  const names = ['PROMPT', 'AGENT KERJA', 'GAME JADI'];
+  const spans = [[0, AGENT_AT], [AGENT_AT, GAME_AT], [GAME_AT, CARD]];
+  const x0 = 60, gap = 14, w = (W - 120 - gap * 2) / 3, y = 96;
+  spans.forEach(([a, b], i) => {
+    const x = x0 + i * (w + gap), p = prog(t, a, b), on = t >= a && t < b;
+    sc.fillStyle = 'rgba(255,255,255,0.14)'; rr(sc, x, y, w, 10, 5); sc.fill();
+    sc.fillStyle = on ? C.pink : (p >= 1 ? '#c7b8d2' : 'transparent'); rr(sc, x, y, Math.max(10, w * p), 10, 5); sc.fill();
+    sc.font = "800 24px 'Inter'"; sc.textAlign = 'left'; sc.fillStyle = on ? C.ink : C.dim;
+    sc.fillText(names[i], x, y + 46);
+  });
+}
+
+function wrap(c, text, maxW) {
+  const out = []; let line = '';
+  for (const word of text.split(' ')) {
+    const tryLine = line ? line + ' ' + word : word;
+    if (c.measureText(tryLine).width > maxW && line) { out.push(line); line = word; } else line = tryLine;
+  }
+  if (line) out.push(line);
+  return out;
+}
+
+// ---- 1. the hook and the prompt ----------------------------------------------------------------------------------
+function hook(t) {
+  const a = ease(prog(t, 0, 0.35));
+  sc.textAlign = 'left';
+  sc.font = "900 104px 'Inter'"; sc.fillStyle = C.ink;
+  sc.globalAlpha = a; sc.fillText('Aku kasih AI', 70, 330 - (1 - a) * 40);
+  sc.fillStyle = C.yellow; sc.fillText('1 kalimat.', 70, 448 - (1 - a) * 40);
+  const b = ease(prog(t, 0.45, 0.8));
+  sc.globalAlpha = b; sc.fillStyle = C.pink; sc.fillText('Dia bikinin game.', 70, 566 - (1 - b) * 40);
+  sc.globalAlpha = 1;
+
+  // the prompt box, typed
+  const y = 680, h = 640;
+  sc.fillStyle = C.panel; rr(sc, 60, y, W - 120, h, 34); sc.fill();
+  sc.strokeStyle = C.pink; sc.lineWidth = 4; rr(sc, 60, y, W - 120, h, 34); sc.stroke();
+  sc.font = "800 26px 'Inter'"; sc.fillStyle = C.pink; sc.fillText('PROMPT', 110, y + 66);
+  sc.fillStyle = C.dim; sc.textAlign = 'right'; sc.fillText('Claude Code', W - 110, y + 66); sc.textAlign = 'left';
+  const n = Math.floor(PROMPT.length * prog(t, 0.6, 2.7));
+  sc.font = "700 44px 'JetBrains Mono'"; sc.fillStyle = C.ink;
+  const lines = wrap(sc, PROMPT.slice(0, n), W - 240);
+  lines.forEach((l, i) => sc.fillText(l, 110, y + 150 + i * 62));
+  const last = lines[lines.length - 1] ?? '';
+  if (Math.floor(t * 3) % 2 === 0 || n < PROMPT.length) {
+    sc.fillStyle = C.pink; sc.fillRect(110 + sc.measureText(last).width + 6, y + 108 + (lines.length - 1) * 62, 22, 52);
+  }
+  // send
+  const s = prog(t, 2.75, 3.1);
+  if (s > 0) {
+    sc.fillStyle = C.pink; rr(sc, W - 380, y + h - 116, 280, 80, 40); sc.fill();
+    sc.font = "900 34px 'Inter'"; sc.fillStyle = '#fff'; sc.textAlign = 'center';
+    sc.fillText(s < 1 ? 'KIRIM  ⏎' : 'TERKIRIM ✓', W - 240, y + h - 63); sc.textAlign = 'left';
+  }
+  sc.font = "700 34px 'Inter'"; sc.fillStyle = C.dim;
+  sc.fillText('1 file · 0 library · 0 gambar', 70, y + h + 90);
+}
+
+// ---- 2. the agent at work ----------------------------------------------------------------------------------------
+const KW = /\b(const|let|function|return|if|else|for|while|new|of|in|true|false|null|this|async|await)\b/g;
+function codeLine(text, x, y, maxW) {
+  if (text.length > 54) text = text.slice(0, 53) + '…';
+  const trimmed = text.trimStart();
+  if (trimmed.startsWith('//')) { sc.fillStyle = '#7d6f88'; sc.fillText(text, x, y); return; }
+  if (trimmed.startsWith('<')) { sc.fillStyle = C.cyan; sc.fillText(text, x, y); return; }
+  // tokens: strings yellow, keywords pink, numbers green, the rest ink
+  const parts = text.split(/('[^']*'|`[^`]*`|\b\d+(?:\.\d+)?\b|\b(?:const|let|function|return|if|else|for|while|new|of|true|false|null)\b)/);
+  let cx = x;
+  for (const p of parts) {
+    if (!p) continue;
+    sc.fillStyle = /^['`]/.test(p) ? C.yellow : /^\d/.test(p) ? C.green : KW.test(p) ? C.pink : C.ink;
+    KW.lastIndex = 0;
+    sc.fillText(p, cx, y); cx += sc.measureText(p).width;
+  }
+}
+
+function agent(t) {
+  const lt = t - AGENT_AT;
+  // the prompt, shrunk to a header
+  sc.fillStyle = C.panel; rr(sc, 60, 180, W - 120, 132, 26); sc.fill();
+  sc.font = "800 22px 'Inter'"; sc.fillStyle = C.pink; sc.textAlign = 'left'; sc.fillText('PROMPT', 96, 222);
+  sc.font = "700 27px 'JetBrains Mono'"; sc.fillStyle = C.dim;
+  wrap(sc, PROMPT, W - 200).slice(0, 2).forEach((l, i) => sc.fillText(i === 1 ? l + ' …' : l, 96, 262 + i * 36));
+
+  // the code panel: the real file, written top to bottom
+  const px = 60, py = 340, pw = W - 120, ph = 800;
+  sc.fillStyle = '#0c0910'; rr(sc, px, py, pw, ph, 26); sc.fill();
+  sc.strokeStyle = C.line; sc.lineWidth = 3; rr(sc, px, py, pw, ph, 26); sc.stroke();
+  const written = Math.min(source.length, Math.floor(source.length * ease(prog(lt, 0.1, 6.2) * 0.98 + 0.02)));
+  sc.font = "800 24px 'Inter'"; sc.fillStyle = C.green;
+  sc.fillText('● Write  game/index.html', px + 32, py + 46);
+  sc.textAlign = 'right'; sc.fillStyle = C.yellow; sc.font = "900 30px 'JetBrains Mono'";
+  sc.fillText(`${written} baris`, px + pw - 32, py + 48); sc.textAlign = 'left';
+  sc.save(); rr(sc, px, py + 70, pw, ph - 74, 0); sc.clip();
+  const rowH = 30, rows = Math.floor((ph - 90) / rowH);
+  const first = Math.max(0, written - rows);
+  sc.font = "500 22px 'JetBrains Mono'";
+  for (let i = first; i < written; i++) {
+    const y = py + 100 + (i - first) * rowH;
+    sc.fillStyle = '#5a4d66'; sc.textAlign = 'right'; sc.fillText(String(i + 1), px + 76, y); sc.textAlign = 'left';
+    codeLine(source[i], px + 96, y, pw - 120);
+  }
+  if (written < source.length) { sc.fillStyle = C.pink; sc.fillRect(px + 96, py + 100 + (written - first) * rowH - 22, 13, 26); }
+  sc.restore();
+
+  // the steps, one by one
+  const sy = 1170;
+  sc.fillStyle = C.panel; rr(sc, 60, sy, W - 120, 470, 26); sc.fill();
+  sc.font = "800 24px 'Inter'"; sc.fillStyle = C.dim; sc.fillText('LANGKAH AGENT (ASLI, SESI INI)', 96, sy + 50);
+  const shown = Math.min(STEPS.length, Math.floor(lt / 0.92) + 1);
+  const visible = STEPS.slice(0, shown).slice(-8);
+  const base = shown - visible.length;
+  visible.forEach(([kind, text], i) => {
+    const appear = ease(prog(lt, (base + i) * 0.92, (base + i) * 0.92 + 0.25));
+    const y = sy + 104 + i * 47;
+    sc.globalAlpha = appear;
+    sc.fillStyle = kind === 'ok' ? C.green : C.red;
+    sc.beginPath(); sc.arc(110, y - 9, 15, 0, 7); sc.fill();
+    sc.fillStyle = '#120d17'; sc.font = "900 20px 'Inter'"; sc.textAlign = 'center';
+    sc.fillText(kind === 'ok' ? '✓' : '✗', 110, y - 2); sc.textAlign = 'left';
+    sc.fillStyle = kind === 'ok' ? C.ink : C.red; sc.font = "700 30px 'Inter'";
+    sc.fillText(text.replace('{lines}', String(source.length)), 142, y);
+    sc.globalAlpha = 1;
+  });
+}
+
+// ---- 3. the game -------------------------------------------------------------------------------------------------
+function stepGame(t) {
+  const g = gameFrame.contentWindow.GAME;
+  if (t >= GAME_GO && !gameStarted) { g.start(); gameStarted = true; }
+  const want = Math.max(0, t - GAME_AT);
+  if (want > gameT) { g.advance(want - gameT); gameT = want; } else g.advance(0);
+  const s = g.state();
+  if (lastState && s.rides > lastState.rides) events.push({ t, type: 'fare', combo: s.combo });
+  if (lastState && s.lives < lastState.lives) events.push({ t, type: 'crash' });
+  lastState = s;
+  return s;
+}
+
+function game(t) {
+  const s = stepGame(t);
+  const a = ease(prog(t, GAME_AT, GAME_AT + 0.5));
+  // header
+  sc.textAlign = 'center';
+  if (t < ASK_AT) {
+    sc.font = "900 40px 'Inter'"; sc.fillStyle = C.dim; sc.fillText('HASILNYA, LANGSUNG MAIN:', W / 2, 236);
+    sc.font = "900 92px 'Inter'"; sc.fillStyle = C.yellow; sc.fillText('OJOL NYELIP', W / 2, 330);
+  } else {
+    const q = ease(prog(t, ASK_AT, ASK_AT + 0.3));
+    sc.globalAlpha = q;
+    sc.font = "900 82px 'Inter'"; sc.fillStyle = C.ink; sc.fillText('Skor kamu berapa?', W / 2, 262 - (1 - q) * 20);
+    sc.font = "800 46px 'Inter'"; sc.fillStyle = C.pink; sc.fillText('Tulis di reply ↓', W / 2, 330);
+    sc.globalAlpha = 1;
+  }
+  // the phone frame, the game inside it
+  const scale = 1.36, gw = 540 * scale, gh = 960 * scale;
+  const gx = (W - gw) / 2, gy = 390 + (1 - a) * 200;
+  sc.globalAlpha = a;
+  sc.fillStyle = '#05030a'; rr(sc, gx - 18, gy - 18, gw + 36, gh + 36, 52); sc.fill();
+  sc.save(); rr(sc, gx, gy, gw, gh, 36); sc.clip();
+  sc.drawImage(gameFrame.contentDocument.getElementById('game'), gx, gy, gw, gh);
+  sc.restore();
+  sc.strokeStyle = C.pink; sc.lineWidth = 5; rr(sc, gx - 18, gy - 18, gw + 36, gh + 36, 52); sc.stroke();
+  sc.globalAlpha = 1;
+  // a badge on the frame: what it is made of
+  sc.fillStyle = C.pink; rr(sc, gx + 40, gy + gh - 4, 390, 56, 28); sc.fill();
+  sc.font = "900 26px 'Inter'"; sc.fillStyle = '#fff'; sc.textAlign = 'left';
+  sc.fillText(`${source.length} baris · 1 prompt`, gx + 66, gy + gh + 34);
+  return s;
+}
+
+// ---- the frame ---------------------------------------------------------------------------------------------------
+function render(t) {
+  background(t);
+  if (t < AGENT_AT) hook(t);
+  else if (t < GAME_AT) agent(t);
+  else game(t);
+  if (t < CARD) chapterBar(t);
+  // a quick white flash on each cut keeps the rhythm
+  for (const cut of [AGENT_AT, GAME_AT]) {
+    const f = 1 - prog(t, cut, cut + 0.18);
+    if (t >= cut && f > 0) { sc.fillStyle = `rgba(255,255,255,${0.5 * f})`; sc.fillRect(0, 0, W, H); }
+  }
+}
+
+// The referral code, typed into the card's field once the card has come to rest, its caret blinking after it.
+function renderCode(t) {
+  cc.clearRect(0, 0, W, H);
+  const typeAt = CARD + 1.55;
+  if (t < typeAt) return;
+  const n = Math.min(REFERRAL.length, Math.floor((t - typeAt) / 0.09) + 1);
+  cc.fillStyle = '#ffffff'; cc.fillRect(FIELD.cover.x, FIELD.cover.y, FIELD.cover.w, FIELD.cover.h);
+  cc.font = `700 ${FIELD.size}px 'JetBrains Mono'`; cc.textBaseline = 'middle'; cc.textAlign = 'left';
+  cc.fillStyle = FIELD.colour; cc.fillText(REFERRAL.slice(0, n), FIELD.x, FIELD.centreY);
+  if (n < REFERRAL.length || Math.floor(t * 2.5) % 2 === 0) {
+    const cx = FIELD.x + cc.measureText(REFERRAL.slice(0, n)).width + 6;
+    cc.fillStyle = FIELD.colour; cc.fillRect(cx, FIELD.centreY - 39, 5, 78);
+  }
+}
+
+window.SCENE = { W, H, FPS, DUR, CARD, ready, render, renderCode, events };
+</script>
+</body>
+</html>

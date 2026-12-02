@@ -26,4 +26,48 @@ with a combo; potholes slow you and break the combo; an angkot, a car or a bajaj
 the longer you ride.
 
 Open `game/index.html` in a browser to play. URL options: `?seed=N` (the traffic's seed), `?auto=1` (the autopilot
-rides), `?manual=1` (no animation loop; the page is stepped with `GAME.advance(seconds)`, as the video renderer does).
+rides), `?manual=1` (no animation loop; the page is stepped with `GAME.advance(seconds)`, as the video renderer does),
+`?warm=N` (each run starts as if N seconds in: faster, denser traffic).
+
+## The video, in 32.5 seconds
+
+1. **0–3.2 s, the hook:** "Aku kasih AI 1 kalimat. Dia bikinin game." and the prompt typed into a box.
+2. **3.2–12 s, the agent at work:** the game's real source scrolling in with its line count, and the real steps of
+   the session, the two that failed included (a favicon 404 the browser check caught; cars piling up in one lane).
+3. **12–28.5 s, the game:** `game/index.html` itself, stepped frame by frame inside the scene with the autopilot
+   riding (seed 15, warm 15): fares, combos, a crash, and the question for the replies, "Skor kamu berapa?".
+4. **28.5 s to the end:** make.fun's referral end card from the press pack, laid over the still-running game as it
+   is, with the referral code typed into its field.
+
+On-screen text is in Indonesian, for the account's followers.
+
+## What's here
+
+| Path | What it is |
+| --- | --- |
+| `game/index.html` | The game the agent built from the prompt |
+| `video/ojol-nyelip.mp4` | The rendered video: 1080×1920, 30 fps, H.264 + AAC |
+| `video/scene.html` | The scene: `render(t)` draws each frame and steps the game inside it |
+| `video/render.mjs` | Serves the repository locally and drives Playwright's Chromium through the frames |
+| `video/sound.mjs` | Synthesises the soundtrack, its coins and crashes timed to the game's real events |
+| `video/build.sh` | Fetches the end card from make.fun's press manifest, renders, mixes and encodes with ffmpeg |
+| `POST_TEXT.md` | The post's text (Indonesian lead-in, the bounty line, the play code) |
+| `POST.json` | The post's address, `{"url": "https://x.com/<handle>/status/<id>"}` |
+| `main.ts` | The entry program: checks that `POST.json` names a real X status address, then copies it to `/output` |
+
+## Rebuild the video
+
+Needs Node 22, ffmpeg and Playwright's Chromium (`PLAYWRIGHT_DIR` names a folder whose `node_modules` holds
+`playwright`; `CHROMIUM` the browser binary).
+
+    bash video/build.sh
+
+## Run the entry program
+
+    mkdir -p out && MAKEFUN_BOT_DIR=. MAKEFUN_OUTPUT_DIR=out node main.ts
+
+It exits 1 and writes nothing while `POST.json` holds a placeholder or anything that is not an X status address.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

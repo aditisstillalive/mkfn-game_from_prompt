@@ -21,6 +21,7 @@
 //   ?seed=N     the run's seed
 //   ?auto=1     the autopilot rides
 //   ?manual=1   no animation loop: the page is stepped from outside with GAME.advance(seconds)
+//   ?warm=N     each run starts as if N seconds in: faster, denser traffic
 'use strict';
 
 // ---- setup -------------------------------------------------------------------------------------------------------
@@ -28,6 +29,7 @@ const W = 540, H = 960;
 const ROAD_L = 90, ROAD_R = 450, LANES = 4, LANE_W = (ROAD_R - ROAD_L) / LANES;
 const PLAYER_Y = 770, STEP = 1 / 60;
 const params = new URLSearchParams(location.search);
+const WARM = Math.max(0, Math.min(60, Number(params.get('warm') ?? 0) || 0));
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 const laneX = (i) => ROAD_L + LANE_W * (i + 0.5);
@@ -61,8 +63,8 @@ let S;
 function newRun(seed) {
   const rand = rng(seed);
   S = {
-    seed, rand, mode: 'title', t: 0, runT: 0,
-    speed: 260, dist: 0, nextSpawn: 300, scenery: 0,
+    seed, rand, mode: 'title', t: 0, runT: WARM,
+    speed: 260 + WARM * 9, dist: 0, nextSpawn: 140, scenery: 0,
     lane: 1, x: laneX(1), tilt: 0,
     lives: 3, invuln: 0, shake: 0, slow: 0,
     money: 0, combo: 1, rides: 0, best: S ? S.best : 0,
@@ -229,7 +231,11 @@ function hit(o) {
   burst(S.x, PLAYER_Y - 20, '#ffd34d', 22);
   if (S.lives <= 0) { S.mode = 'over'; S.best = Math.max(S.best, Math.round(S.money)); }
 }
-function float(text, color, sub) { S.floats.push({ text, sub, color, x: S.x, y: PLAYER_Y - 90, life: 1.1 }); }
+function float(text, color, sub) {
+  // stack above any label still rising near the rider, so two never print over each other
+  const y = Math.min(PLAYER_Y - 90, ...S.floats.filter((f) => f.life > 0.5).map((f) => f.y - 58));
+  S.floats.push({ text, sub, color, x: S.x, y, life: 1.1 });
+}
 function burst(x, y, color, n) {
   for (let i = 0; i < n; i++) {
     const a = S.rand() * Math.PI * 2, v = 80 + S.rand() * 220;
