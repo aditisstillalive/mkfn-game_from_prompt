@@ -9,7 +9,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 const [eventsFile, outFile] = process.argv.slice(2);
 const { dur: DUR, card: CARD, events } = JSON.parse(readFileSync(eventsFile, 'utf8'));
 const AGENT_AT = 3.2, GAME_AT = 12.0, PROMPT_CHARS = 154, STEP_GAP = 0.92;
-const STEP_KINDS = ['ok', 'ok', 'ok', 'bad', 'ok', 'ok', 'bad', 'ok', 'ok'];
+const STEP_KINDS = ['ok', 'ok', 'bad', 'ok', 'ok', 'bad', 'ok', 'ok'];   // STEPS in scene.html
 const SR = 48000, N = Math.ceil(DUR * SR);
 const L = new Float32Array(N), R = new Float32Array(N);
 
@@ -67,7 +67,7 @@ for (let i = 0; i < PROMPT_CHARS; i += 2) click(0.6 + (2.1 * i) / PROMPT_CHARS, 
 add(2.75, 0.12, 0.4, (t) => Math.sin(2 * Math.PI * 90 * t) * env(t, 0.002, 0.04));       // enter
 for (let t = AGENT_AT + 0.1; t < AGENT_AT + 6.2; t += 0.045) click(t, 0.05, Math.sin(t * 9) * 0.5); // code streaming
 STEP_KINDS.forEach((k, i) => { const t = AGENT_AT + i * STEP_GAP + 0.05; if (t < GAME_AT) (k === 'ok' ? ding : buzz)(t); });
-for (const e of events) (e.type === 'fare' ? () => coin(e.t, e.combo) : () => crash(e.t))();
+for (const e of events.filter((e) => e.t < CARD)) (e.type === 'fare' ? () => coin(e.t, e.combo) : () => crash(e.t))();
 whoosh(CARD - 0.1, 0.9, 0.4, false);
 kick(CARD + 0.1, 0.7);
 for (const [dt, m] of [[1.4, 76], [1.48, 81], [1.56, 88]]) pluck(CARD + dt, m, 0.18);  // the card comes to rest

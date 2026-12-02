@@ -13,7 +13,7 @@ natively on X by [@postduluaja](https://x.com/postduluaja). The post is the entr
 ## The prompt
 
 > Bikin game browser kecil, 1 file HTML tanpa library: kamu ojol nyelip di macet Jakarta, ambil penumpang, hindari
-> lubang & angkot. Makin lama makin ngebut.
+> lubang & angkot, makin lama makin ngebut.
 
 ("Make a tiny browser game, one HTML file, no library: you're an online-motorbike-taxi rider weaving through Jakarta
 traffic, pick up passengers, dodge potholes and angkot minibuses. It keeps getting faster.")
@@ -36,11 +36,14 @@ rides), `?manual=1` (no animation loop; the page is stepped with `GAME.advance(s
 2. **3.2–12 s, the agent at work:** the game's real source scrolling in with its line count, and the real steps of
    the session, the two that failed included (a favicon 404 the browser check caught; cars piling up in one lane).
 3. **12–28.5 s, the game:** `game/index.html` itself, stepped frame by frame inside the scene with the autopilot
-   riding (seed 15, warm 15): fares, combos, a crash, and the question for the replies, "Skor kamu berapa?".
+   riding (seed 15, warm 15): fares, combos, a crash, and a question any viewer can answer in the replies, "Game apa
+   lagi yang mau aku suruh AI bikin dari 1 kalimat?".
 4. **28.5 s to the end:** make.fun's referral end card from the press pack, laid over the still-running game as it
-   is, with the referral code typed into its field.
+   is, with the referral code typed into its field. As the manifest asks, the game under the card blurs (28 px) and
+   desaturates over 0.8 s, and the soundtrack's game cues stop where the card begins.
 
-On-screen text is in Indonesian, for the account's followers.
+On-screen text is in Indonesian, for the account's followers, and its key lines sit inside the manifest's mobile
+safe zone (x 120–960, y 269–1248).
 
 ## What's here
 

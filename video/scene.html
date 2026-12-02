@@ -32,14 +32,17 @@ const REFERRAL = 'hp5q8mh0';
 const QUERY = new URLSearchParams(location.search);
 const SEED = Number(QUERY.get('seed') ?? 15), WARM = Number(QUERY.get('warm') ?? 15);
 // make.fun's press manifest, referral_card.fields["9:16"].code: where the code goes in the card's field
-const FIELD = { x: 210, centreY: 1271, cover: { x: 208, y: 1230, w: 9, h: 82 }, size: 62, colour: '#191419' };
+const FIELD = { x: 210, centreY: 1271, cover: { x: 208, y: 1230, w: 9, h: 82 }, size: 62, colour: '#191419',
+  caret: '#c41c83' }; // the brand magenta, which the manifest names for the caret
 
 const PROMPT = 'Bikin game browser kecil, 1 file HTML tanpa library: kamu ojol nyelip di macet Jakarta, ' +
-  'ambil penumpang, hindari lubang & angkot. Makin lama makin ngebut.';
+  'ambil penumpang, hindari lubang & angkot, makin lama makin ngebut.';
+const ASK = ['Game apa lagi yang mau', 'aku suruh AI bikin', 'dari 1 kalimat?'];
+// The mobile safe zone of make.fun's press manifest (TikTok In-Feed and Reels together): key text stays inside it.
+const SAFE = { x: 120, y: 269, w: 840, h: 979 };
 // What the agent did in this session, in order, as it happened.
 const STEPS = [
-  ['ok', 'Baca brief bounty + cara skornya'],
-  ['ok', 'Tulis prompt: 1 kalimat'],
+  ['ok', 'Terima prompt: 1 kalimat'],
   ['ok', 'Write game/index.html  · 1 file, 0 library'],
   ['bad', 'Cek browser: favicon 404, gagal'],
   ['ok', 'Fix: ikon inline  · 0 error'],
@@ -103,6 +106,15 @@ function chapterBar(t) {
   });
 }
 
+// sets the largest font up to size (px) at which text fits in maxW
+function fit(c, text, weight, size, maxW, family = 'Inter') {
+  for (; size > 10; size -= 2) {
+    c.font = `${weight} ${size}px '${family}'`;
+    if (c.measureText(text).width <= maxW) break;
+  }
+  return size;
+}
+
 function wrap(c, text, maxW) {
   const out = []; let line = '';
   for (const word of text.split(' ')) {
@@ -117,33 +129,35 @@ function wrap(c, text, maxW) {
 function hook(t) {
   const a = ease(prog(t, 0, 0.35));
   sc.textAlign = 'left';
-  sc.font = "900 104px 'Inter'"; sc.fillStyle = C.ink;
-  sc.globalAlpha = a; sc.fillText('Aku kasih AI', 70, 330 - (1 - a) * 40);
-  sc.fillStyle = C.yellow; sc.fillText('1 kalimat.', 70, 448 - (1 - a) * 40);
+  const size = fit(sc, 'Dia bikinin game.', 900, 104, SAFE.w);
+  sc.font = `900 ${size}px 'Inter'`; sc.fillStyle = C.ink;
+  sc.globalAlpha = a; sc.fillText('Aku kasih AI', SAFE.x, 360 - (1 - a) * 40);
+  sc.fillStyle = C.yellow; sc.fillText('1 kalimat.', SAFE.x, 360 + size * 1.1 - (1 - a) * 40);
   const b = ease(prog(t, 0.45, 0.8));
-  sc.globalAlpha = b; sc.fillStyle = C.pink; sc.fillText('Dia bikinin game.', 70, 566 - (1 - b) * 40);
+  sc.globalAlpha = b; sc.fillStyle = C.pink; sc.fillText('Dia bikinin game.', SAFE.x, 360 + size * 2.2 - (1 - b) * 40);
   sc.globalAlpha = 1;
 
-  // the prompt box, typed
-  const y = 660, h = 560;
-  sc.fillStyle = C.panel; rr(sc, 60, y, W - 120, h, 34); sc.fill();
-  sc.strokeStyle = C.pink; sc.lineWidth = 4; rr(sc, 60, y, W - 120, h, 34); sc.stroke();
-  sc.font = "800 26px 'Inter'"; sc.fillStyle = C.pink; sc.fillText('PROMPT', 110, y + 66);
-  sc.fillStyle = C.dim; sc.textAlign = 'right'; sc.fillText('Claude Code', W - 110, y + 66); sc.textAlign = 'left';
+  // the prompt box, typed, its text inside the safe zone
+  const bx = SAFE.x - 20, bw = SAFE.w + 40, y = 640, h = 580, tx = SAFE.x + 20;
+  sc.fillStyle = C.panel; rr(sc, bx, y, bw, h, 34); sc.fill();
+  sc.strokeStyle = C.pink; sc.lineWidth = 4; rr(sc, bx, y, bw, h, 34); sc.stroke();
+  sc.font = "800 26px 'Inter'"; sc.fillStyle = C.pink; sc.fillText('PROMPT', tx, y + 62);
+  sc.fillStyle = C.dim; sc.textAlign = 'right'; sc.fillText('Claude Code', bx + bw - 40, y + 62); sc.textAlign = 'left';
   const n = Math.floor(PROMPT.length * prog(t, 0.6, 2.7));
-  sc.font = "700 44px 'JetBrains Mono'"; sc.fillStyle = C.ink;
-  const lines = wrap(sc, PROMPT.slice(0, n), W - 240);
-  lines.forEach((l, i) => sc.fillText(l, 110, y + 150 + i * 62));
+  sc.font = "700 40px 'JetBrains Mono'"; sc.fillStyle = C.ink;
+  const lines = wrap(sc, PROMPT.slice(0, n), SAFE.w - 40);
+  lines.forEach((l, i) => sc.fillText(l, tx, y + 136 + i * 56));
   const last = lines[lines.length - 1] ?? '';
   if (Math.floor(t * 3) % 2 === 0 || n < PROMPT.length) {
-    sc.fillStyle = C.pink; sc.fillRect(110 + sc.measureText(last).width + 6, y + 108 + Math.max(0, lines.length - 1) * 62, 22, 52);
+    sc.fillStyle = C.pink; sc.fillRect(tx + sc.measureText(last).width + 6, y + 98 + Math.max(0, lines.length - 1) * 56, 20, 48);
   }
   // send
   const s = prog(t, 2.75, 3.1);
   if (s > 0) {
-    sc.fillStyle = C.pink; rr(sc, W - 380, y + h - 116, 280, 80, 40); sc.fill();
-    sc.font = "900 34px 'Inter'"; sc.fillStyle = '#fff'; sc.textAlign = 'center';
-    sc.fillText(s < 1 ? 'KIRIM  ⏎' : 'TERKIRIM ✓', W - 240, y + h - 63); sc.textAlign = 'left';
+    const kx = bx + bw - 40 - 280;
+    sc.fillStyle = C.pink; rr(sc, kx, y + h - 104, 280, 76, 38); sc.fill();
+    sc.font = "900 32px 'Inter'"; sc.fillStyle = '#fff'; sc.textAlign = 'center';
+    sc.fillText(s < 1 ? 'KIRIM  ⏎' : 'TERKIRIM ✓', kx + 140, y + h - 54); sc.textAlign = 'left';
   }
 
   // the spoiler: a live strip of the finished game, so the payoff is on screen from the first frame
@@ -157,7 +171,7 @@ function hook(t) {
   // a band of the game's screen around the rider, scaled to the strip's width
   const src = teaserFrame.contentDocument.getElementById('game');
   const cropH = sh * (540 / sw);
-  sc.drawImage(src, 0, 700 - cropH / 2, 540, cropH, 60, sy + 30, sw, sh);
+  sc.drawImage(src, 0, 660 - cropH / 2, 540, cropH, 60, sy + 30, sw, sh);
   sc.restore();
   sc.strokeStyle = C.yellow; sc.lineWidth = 4; rr(sc, 60, sy + 30, sw, sh, 28); sc.stroke();
 }
@@ -182,14 +196,29 @@ function codeLine(text, x, y, maxW) {
 
 function agent(t) {
   const lt = t - AGENT_AT;
-  // the prompt, shrunk to a header
-  sc.fillStyle = C.panel; rr(sc, 60, 180, W - 120, 132, 26); sc.fill();
-  sc.font = "800 22px 'Inter'"; sc.fillStyle = C.pink; sc.textAlign = 'left'; sc.fillText('PROMPT', 96, 222);
-  sc.font = "700 27px 'JetBrains Mono'"; sc.fillStyle = C.dim;
-  wrap(sc, PROMPT, W - 200).slice(0, 2).forEach((l, i) => sc.fillText(i === 1 ? l + ' …' : l, 96, 262 + i * 36));
+  sc.textAlign = 'left';
+
+  // the steps, one by one, at the top where the safe zone is
+  const sx = SAFE.x - 20, sw = SAFE.w + 40, sy = 262;
+  sc.fillStyle = C.panel; rr(sc, sx, sy, sw, 490, 26); sc.fill();
+  sc.font = "800 24px 'Inter'"; sc.fillStyle = C.dim; sc.fillText('LANGKAH AGENT (ASLI, SESI INI)', SAFE.x + 10, sy + 50);
+  const shown = Math.min(STEPS.length, Math.floor(lt / 0.92) + 1);
+  STEPS.slice(0, shown).forEach(([kind, text], i) => {
+    const appear = ease(prog(lt, i * 0.92, i * 0.92 + 0.25));
+    const y = sy + 106 + i * 50;
+    sc.globalAlpha = appear;
+    sc.fillStyle = kind === 'ok' ? C.green : C.red;
+    sc.beginPath(); sc.arc(SAFE.x + 26, y - 10, 16, 0, 7); sc.fill();
+    sc.fillStyle = '#120d17'; sc.font = "900 20px 'Inter'"; sc.textAlign = 'center';
+    sc.fillText(kind === 'ok' ? '✓' : '✗', SAFE.x + 26, y - 3); sc.textAlign = 'left';
+    sc.fillStyle = kind === 'ok' ? C.ink : C.red;
+    fit(sc, text, 700, 32, SAFE.w - 70);
+    sc.fillText(text, SAFE.x + 60, y);
+    sc.globalAlpha = 1;
+  });
 
   // the code panel: the real file, written top to bottom
-  const px = 60, py = 340, pw = W - 120, ph = 800;
+  const px = SAFE.x - 20, py = 784, pw = SAFE.w + 40, ph = 920;
   sc.fillStyle = '#0c0910'; rr(sc, px, py, pw, ph, 26); sc.fill();
   sc.strokeStyle = C.line; sc.lineWidth = 3; rr(sc, px, py, pw, ph, 26); sc.stroke();
   const written = Math.min(source.length, Math.floor(source.length * ease(prog(lt, 0.1, 6.2) * 0.98 + 0.02)));
@@ -208,26 +237,6 @@ function agent(t) {
   }
   if (written < source.length) { sc.fillStyle = C.pink; sc.fillRect(px + 96, py + 100 + (written - first) * rowH - 22, 13, 26); }
   sc.restore();
-
-  // the steps, one by one
-  const sy = 1170;
-  sc.fillStyle = C.panel; rr(sc, 60, sy, W - 120, 470, 26); sc.fill();
-  sc.font = "800 24px 'Inter'"; sc.fillStyle = C.dim; sc.fillText('LANGKAH AGENT (ASLI, SESI INI)', 96, sy + 50);
-  const shown = Math.min(STEPS.length, Math.floor(lt / 0.92) + 1);
-  const visible = STEPS.slice(0, shown).slice(-8);
-  const base = shown - visible.length;
-  visible.forEach(([kind, text], i) => {
-    const appear = ease(prog(lt, (base + i) * 0.92, (base + i) * 0.92 + 0.25));
-    const y = sy + 104 + i * 47;
-    sc.globalAlpha = appear;
-    sc.fillStyle = kind === 'ok' ? C.green : C.red;
-    sc.beginPath(); sc.arc(110, y - 9, 15, 0, 7); sc.fill();
-    sc.fillStyle = '#120d17'; sc.font = "900 20px 'Inter'"; sc.textAlign = 'center';
-    sc.fillText(kind === 'ok' ? '✓' : '✗', 110, y - 2); sc.textAlign = 'left';
-    sc.fillStyle = kind === 'ok' ? C.ink : C.red; sc.font = "700 30px 'Inter'";
-    sc.fillText(text.replace('{lines}', String(source.length)), 142, y);
-    sc.globalAlpha = 1;
-  });
 }
 
 // ---- 3. the game -------------------------------------------------------------------------------------------------
@@ -237,8 +246,9 @@ function stepGame(t) {
   const want = Math.max(0, t - GAME_AT);
   if (want > gameT) { g.advance(want - gameT); gameT = want; } else g.advance(0);
   const s = g.state();
-  if (lastState && s.rides > lastState.rides) events.push({ t, type: 'fare', combo: s.combo });
-  if (lastState && s.lives < lastState.lives) events.push({ t, type: 'crash' });
+  // the soundtrack's cues stop where the end card begins, so nothing chimes over it
+  if (lastState && t < CARD && s.rides > lastState.rides) events.push({ t, type: 'fare', combo: s.combo });
+  if (lastState && t < CARD && s.lives < lastState.lives) events.push({ t, type: 'crash' });
   lastState = s;
   return s;
 }
@@ -246,21 +256,26 @@ function stepGame(t) {
 function game(t) {
   const s = stepGame(t);
   const a = ease(prog(t, GAME_AT, GAME_AT + 0.5));
-  // header
+  // header, inside the safe zone
   sc.textAlign = 'center';
   if (t < ASK_AT) {
-    sc.font = "900 40px 'Inter'"; sc.fillStyle = C.dim; sc.fillText('HASILNYA, LANGSUNG MAIN:', W / 2, 236);
-    sc.font = "900 92px 'Inter'"; sc.fillStyle = C.yellow; sc.fillText('OJOL NYELIP', W / 2, 330);
+    sc.font = "900 38px 'Inter'"; sc.fillStyle = C.dim; sc.fillText('HASILNYA, LANGSUNG JALAN:', W / 2, 345);
+    fit(sc, 'OJOL NYELIP', 900, 120, SAFE.w); sc.fillStyle = C.yellow; sc.fillText('OJOL NYELIP', W / 2, 470);
   } else {
+    // the question for the replies: one anyone watching can answer
     const q = ease(prog(t, ASK_AT, ASK_AT + 0.3));
     sc.globalAlpha = q;
-    sc.font = "900 82px 'Inter'"; sc.fillStyle = C.ink; sc.fillText('Skor kamu berapa?', W / 2, 262 - (1 - q) * 20);
-    sc.font = "800 46px 'Inter'"; sc.fillStyle = C.pink; sc.fillText('Tulis di reply ↓', W / 2, 330);
+    const size = fit(sc, ASK[0], 900, 64, SAFE.w);
+    ASK.forEach((line, i) => {
+      sc.font = `900 ${size}px 'Inter'`; sc.fillStyle = i === 2 ? C.yellow : C.ink;
+      sc.fillText(line, W / 2, 335 + i * (size + 8) - (1 - q) * 20);
+    });
+    sc.font = "800 44px 'Inter'"; sc.fillStyle = C.pink; sc.fillText('Tulis di reply ↓', W / 2, 335 + 3 * (size + 8) - 6);
     sc.globalAlpha = 1;
   }
-  // the phone frame, the game inside it
-  const scale = 1.36, gw = 540 * scale, gh = 960 * scale;
-  const gx = (W - gw) / 2, gy = 390 + (1 - a) * 200;
+  // the phone frame, the game inside it, under the header
+  const scale = 1.17, gw = 540 * scale, gh = 960 * scale;
+  const gx = (W - gw) / 2, gy = 578 + (1 - a) * 200;
   sc.globalAlpha = a;
   sc.fillStyle = '#05030a'; rr(sc, gx - 18, gy - 18, gw + 36, gh + 36, 52); sc.fill();
   sc.save(); rr(sc, gx, gy, gw, gh, 36); sc.clip();
@@ -287,7 +302,16 @@ function render(t) {
     const f = 1 - prog(t, cut, cut + 0.18);
     if (t >= cut && f > 0) { sc.fillStyle = `rgba(255,255,255,${0.5 * f})`; sc.fillRect(0, 0, W, H); }
   }
+  // under the end card, as make.fun's press manifest asks: the clip blurs about 28 px and loses its saturation,
+  // both easing in over 0.8 s from the card's first frame
+  if (t >= CARD) {
+    const k = ease(prog(t, CARD, CARD + 0.8));
+    under.clearRect(0, 0, W, H); under.drawImage(sc.canvas, 0, 0);
+    sc.save(); sc.filter = `blur(${(28 * k).toFixed(2)}px) saturate(${(1 - 0.8 * k).toFixed(3)})`;
+    sc.drawImage(under.canvas, 0, 0); sc.restore();
+  }
 }
+const under = Object.assign(document.createElement('canvas'), { width: W, height: H }).getContext('2d');
 
 // The referral code, typed into the card's field once the card has come to rest, its caret blinking after it.
 function renderCode(t) {
@@ -300,7 +324,7 @@ function renderCode(t) {
   cc.fillStyle = FIELD.colour; cc.fillText(REFERRAL.slice(0, n), FIELD.x, FIELD.centreY);
   if (n < REFERRAL.length || Math.floor(t * 2.5) % 2 === 0) {
     const cx = FIELD.x + cc.measureText(REFERRAL.slice(0, n)).width + 6;
-    cc.fillStyle = FIELD.colour; cc.fillRect(cx, FIELD.centreY - 39, 5, 78);
+    cc.fillStyle = FIELD.caret; cc.fillRect(cx, FIELD.centreY - 39, 5, 78);
   }
 }
 
