@@ -56,7 +56,7 @@ safe zone (x 120–960, y 269–1248).
 | `video/sound.mjs` | Synthesises the soundtrack, its coins and crashes timed to the game's real events |
 | `video/build.sh` | Fetches the end card from make.fun's press manifest, renders, mixes and encodes with ffmpeg |
 | `POST_TEXT.md` | The post's text (Indonesian lead-in, the bounty line, the play code) |
-| `POST.json` | The post's address, `{"url": "https://x.com/<handle>/status/<id>"}` |
+| `POST.json` | The post's address: [x.com/postduluaja/status/2128119643265270220](https://x.com/postduluaja/status/2128119643265270220) |
 | `main.ts` | The entry program: checks that `POST.json` names a real X status address, then copies it to `/output` |
 
 ## Rebuild the video
